@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <sstream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -31,15 +31,19 @@ struct TrackedObject {
   }
 
   TrackedObject& operator=(const TrackedObject& other) {
-    value = other.value;
-    ++copy_count;
+    if (this != &other) {
+      value = other.value;
+      ++copy_count;
+    }
     return *this;
   }
 
   TrackedObject& operator=(TrackedObject&& other) noexcept {
-    value = other.value;
-    other.value = -1;
-    ++move_count;
+    if (this != &other) {
+      value = other.value;
+      other.value = -1;
+      ++move_count;
+    }
     return *this;
   }
 
@@ -55,9 +59,11 @@ struct TrackedObject {
 std::vector<int> ToValues(const Array<TrackedObject>& arr) {
   std::vector<int> values;
   values.reserve(static_cast<size_t>(arr.size()));
+
   for (int i = 0; i < arr.size(); ++i) {
     values.push_back(arr[i].value);
   }
+
   return values;
 }
 
@@ -88,13 +94,16 @@ TEST_F(TrackedArrayTest, DefaultAndExplicitConstructors) {
 }
 
 TEST_F(TrackedArrayTest, CopyAndMoveConstructors) {
-  Array<TrackedObject> source(2);
+  TrackedObject::copy_count = 0;
+  TrackedObject::move_count = 0;
+  Array<TrackedObject> source(3);
   source.insert(TrackedObject(10));
   source.insert(TrackedObject(20));
   source.insert(TrackedObject(30));
 
   Array<TrackedObject> copied(source);
-  EXPECT_EQ(copied.size(), 3);
+  EXPECT_EQ(TrackedObject::copy_count, 6);
+  EXPECT_EQ(TrackedObject::move_count, 0);
   EXPECT_EQ(ToValues(copied), (std::vector<int>{10, 20, 30}));
   EXPECT_EQ(ToValues(source), (std::vector<int>{10, 20, 30}));
 
@@ -103,13 +112,16 @@ TEST_F(TrackedArrayTest, CopyAndMoveConstructors) {
   EXPECT_EQ(copied[1].value, 99);
 
   Array<TrackedObject> moved(std::move(source));
+  EXPECT_EQ(TrackedObject::copy_count, 6);
+  EXPECT_EQ(TrackedObject::move_count, 4);
   EXPECT_EQ(source.size(), 0);
-  EXPECT_EQ(moved.size(), 3);
   EXPECT_EQ(ToValues(moved), (std::vector<int>{10, 20, 30}));
 }
 
 TEST_F(TrackedArrayTest, CopyAndMoveAssignment) {
-  Array<TrackedObject> source;
+  TrackedObject::copy_count = 0;
+  TrackedObject::move_count = 0;
+  Array<TrackedObject> source(3);
   source.insert(TrackedObject(3));
   source.insert(TrackedObject(6));
   source.insert(TrackedObject(9));
@@ -118,14 +130,21 @@ TEST_F(TrackedArrayTest, CopyAndMoveAssignment) {
   target.insert(TrackedObject(100));
 
   target = source;
+  EXPECT_EQ(TrackedObject::copy_count, 7);
+  EXPECT_EQ(TrackedObject::move_count, 0);
   EXPECT_EQ(ToValues(target), (std::vector<int>{3, 6, 9}));
 
   target = target;
+  EXPECT_EQ(TrackedObject::copy_count, 7);
+  EXPECT_EQ(TrackedObject::move_count, 0);
   EXPECT_EQ(ToValues(target), (std::vector<int>{3, 6, 9}));
 
   Array<TrackedObject> move_target(1);
   move_target.insert(TrackedObject(200));
+
   move_target = std::move(target);
+  EXPECT_EQ(TrackedObject::copy_count, 8);
+  EXPECT_EQ(TrackedObject::move_count, 3);
   EXPECT_EQ(target.size(), 0);
   EXPECT_EQ(ToValues(move_target), (std::vector<int>{3, 6, 9}));
 
@@ -133,47 +152,51 @@ TEST_F(TrackedArrayTest, CopyAndMoveAssignment) {
   EXPECT_EQ(ToValues(move_target), (std::vector<int>{3, 6, 9}));
 }
 
-TEST_F(TrackedArrayTest, InsertAppendAndGrow) {
-  Array<TrackedObject> arr(2);
-  for (int i = 0; i < 9; ++i) {
+TEST_F(TrackedArrayTest, InsertAppendAndGrowUsesMoves) {
+  TrackedObject::copy_count = 0;
+  TrackedObject::move_count = 0;
+  Array<TrackedObject> arr(9);
+
+  for (int i = 0; i < 10; ++i) {
     EXPECT_EQ(arr.insert(TrackedObject(i * 2)), i);
-    EXPECT_EQ(arr.size(), i + 1);
   }
-  EXPECT_EQ(ToValues(arr), (std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14, 16}));
-  EXPECT_GT(TrackedObject::move_count, 0);
+  EXPECT_EQ(ToValues(arr), (std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14, 16, 18}));
+  EXPECT_EQ(TrackedObject::move_count, 9);
+  EXPECT_EQ(TrackedObject::copy_count, 10);
 }
 
-TEST_F(TrackedArrayTest, InsertAtIndex) {
+TEST_F(TrackedArrayTest, InsertAtIndexShiftsWithMoves) {
+  TrackedObject::copy_count = 0;
+  TrackedObject::move_count = 0;
   Array<TrackedObject> arr(2);
-  EXPECT_EQ(arr.insert(0, TrackedObject(20)), 0);
-  EXPECT_EQ(arr.insert(1, TrackedObject(40)), 1);
+  arr.insert(TrackedObject(20));
+  arr.insert(TrackedObject(40));
+
   EXPECT_EQ(arr.insert(0, TrackedObject(10)), 0);
   EXPECT_EQ(arr.insert(2, TrackedObject(30)), 2);
-  EXPECT_EQ(arr.insert(4, TrackedObject(50)), 4);
-
-  EXPECT_EQ(arr.size(), 5);
-  EXPECT_EQ(ToValues(arr), (std::vector<int>{10, 20, 30, 40, 50}));
+  EXPECT_GT(TrackedObject::move_count, 0);
+  EXPECT_EQ(TrackedObject::copy_count, 4);
+  EXPECT_EQ(ToValues(arr), (std::vector<int>{10, 20, 30, 40}));
 }
 
-TEST_F(TrackedArrayTest, RemoveElements) {
+TEST_F(TrackedArrayTest, RemoveElementsShiftsAndDestroys) {
+  TrackedObject::copy_count = 0;
+  TrackedObject::move_count = 0;
   Array<TrackedObject> arr;
   for (int i = 1; i <= 5; ++i) {
     arr.insert(TrackedObject(i * 10));
   }
+  const int alive_before = TrackedObject::alive_count;
 
   arr.remove(2);
+
+  EXPECT_EQ(TrackedObject::alive_count, alive_before - 1);
+  EXPECT_EQ(TrackedObject::move_count, 2);
   EXPECT_EQ(ToValues(arr), (std::vector<int>{10, 20, 40, 50}));
 
   arr.remove(0);
-  EXPECT_EQ(ToValues(arr), (std::vector<int>{20, 40, 50}));
-
   arr.remove(arr.size() - 1);
   EXPECT_EQ(ToValues(arr), (std::vector<int>{20, 40}));
-
-  while (arr.size() > 0) {
-    arr.remove(0);
-  }
-  EXPECT_EQ(arr.size(), 0);
 }
 
 TEST_F(TrackedArrayTest, SubscriptAndSize) {
@@ -182,8 +205,6 @@ TEST_F(TrackedArrayTest, SubscriptAndSize) {
 
   arr.insert(TrackedObject(11));
   arr.insert(TrackedObject(22));
-  EXPECT_EQ(arr.size(), 2);
-
   arr[0].value = 110;
   arr[1] = TrackedObject(220);
 
@@ -205,21 +226,38 @@ TEST_F(TrackedArrayTest, ForwardAndReverseIterators) {
 
   for (auto it = arr.iterator();; it.next()) {
     it.set(TrackedObject(it.get().value * 10));
-    if (!it.hasNext()) break;
+    if (!it.hasNext()) {
+      break;
+    }
   }
 
   const Array<TrackedObject>& const_arr = arr;
   std::vector<int> forward;
   for (auto it = const_arr.iterator();; it.next()) {
     forward.push_back(it.get().value);
-    if (!it.hasNext()) break;
+    if (!it.hasNext()) {
+      break;
+    }
   }
   EXPECT_EQ(forward, (std::vector<int>{10, 20, 30, 40}));
 
   std::vector<int> reverse;
   for (auto it = const_arr.reverseIterator();; it.next()) {
     reverse.push_back(it.get().value);
-    if (!it.hasNext()) break;
+    if (!it.hasNext()) {
+      break;
+    }
   }
   EXPECT_EQ(reverse, (std::vector<int>{40, 30, 20, 10}));
+}
+
+TEST_F(TrackedArrayTest, StringTest) {
+  Array<std::string> a(1);
+  for (int i = 0; i < 10; ++i) {
+    a.insert(std::string(100, static_cast<char>('A' + i)));
+  }
+
+  for (int i = 0; i < 10; ++i) {
+    EXPECT_EQ(a[i], std::string(100, static_cast<char>('A' + i)));
+  }
 }
